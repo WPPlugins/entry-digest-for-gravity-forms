@@ -108,7 +108,6 @@ function edfgf_render_editor( string $action, string $notice ): void {
 								$multiple = (bool) apply_filters( 'edfgf_form_selector_multiple', true );
 								?>
 								<fieldset class="edfgf-form-list">
-									<p id="edfgf-form-error" role="alert" style="display:none;margin:0 0 8px;color:#d63638;font-weight:600;"><?php esc_html_e( 'Choose at least one form.', 'entry-digest-for-gravity-forms' ); ?></p>
 									<p class="description" style="margin-bottom:8px;">
 										<?php echo esc_html( $multiple
 											? __( 'Select one or more forms for this digest.', 'entry-digest-for-gravity-forms' )
@@ -133,7 +132,7 @@ function edfgf_render_editor( string $action, string $notice ): void {
 									<?php endforeach; ?>
 								</fieldset>
 							<?php else : ?>
-								<input type="number" name="edfgf_digest[form_ids][]" value="<?php echo esc_attr( $d['form_ids'][0] ?? '' ); ?>" min="1" class="small-text" required>
+								<input type="number" name="edfgf_digest[form_ids][]" value="<?php echo esc_attr( $d['form_ids'][0] ?? 1 ); ?>" min="1" class="small-text">
 								<p class="description"><?php esc_html_e( "Enter a form ID (Gravity Forms inactive - can't list forms).", 'entry-digest-for-gravity-forms' ); ?></p>
 							<?php endif; ?>
 						</td>
@@ -153,7 +152,6 @@ function edfgf_render_editor( string $action, string $notice ): void {
 							<p class="description"><?php
 								/* translators: %s: example email addresses wrapped in a code tag. */
 								printf( esc_html__( 'Comma-separated, e.g. %s', 'entry-digest-for-gravity-forms' ), '<code>alice@example.com, bob@example.com</code>' ); // phpcs:ignore WordPress.Security.EscapeOutput
-								echo ' ' . esc_html__( 'Each person gets their own copy and can\'t see the other addresses.', 'entry-digest-for-gravity-forms' );
 							?></p></td>
 					</tr>
 
@@ -210,7 +208,7 @@ function edfgf_render_editor( string $action, string $notice ): void {
 							</select>
 							<p class="description"><?php
 								/* translators: %s: the words "One-time only" wrapped in an em tag. */
-								printf( esc_html__( 'Weekly normally covers 7 days; daily normally covers 24 hours. Choose %s to send just once on a date you pick below.', 'entry-digest-for-gravity-forms' ), '<em>' . esc_html__( 'One-time only', 'entry-digest-for-gravity-forms' ) . '</em>' ); // phpcs:ignore WordPress.Security.EscapeOutput
+								printf( esc_html__( 'Weekly covers the past 7 days; daily covers the past 24 hours. Choose %s to send just once on a date you pick below.', 'entry-digest-for-gravity-forms' ), '<em>' . esc_html__( 'One-time only', 'entry-digest-for-gravity-forms' ) . '</em>' ); // phpcs:ignore WordPress.Security.EscapeOutput
 							?></p>
 						</td>
 					</tr>
@@ -293,7 +291,7 @@ function edfgf_render_editor( string $action, string $notice ): void {
 							</div>
 							<p class="description"><?php
 								/* translators: %s: a time window such as "past 7 days". */
-								printf( esc_html__( 'How many active entries came in during the %s, using your current settings. Updates live as you change them. A scheduled send starts where the last successful one ended, so its count can differ.', 'entry-digest-for-gravity-forms' ), esc_html( $window_label ) );
+								printf( esc_html__( 'How many active entries would be included if this digest ran right now, using your current settings. Updates live as you change them; the real send uses the same rolling window (%s) at send time.', 'entry-digest-for-gravity-forms' ), esc_html( $window_label ) );
 							?></p>
 						</td>
 					</tr>
@@ -349,21 +347,6 @@ function edfgf_render_editor( string $action, string $notice ): void {
 					?>
 
 				</tbody></table>
-
-				<?php if ( edfgf_has_unapplied_rules( $d ) ) : ?>
-					<div class="notice notice-warning inline" style="margin:4px 0 14px;">
-						<p>
-							<strong><?php esc_html_e( 'This digest is on hold.', 'entry-digest-for-gravity-forms' ); ?></strong>
-							<?php esc_html_e( 'It has filter rules, but the Entry Digest Pro add-on that applies them is not running. It will not send until the add-on is running again or you remove the rules.', 'entry-digest-for-gravity-forms' ); ?>
-						</p>
-						<p>
-							<label>
-								<input type="checkbox" name="edfgf_digest[remove_rules]" value="1">
-								<?php esc_html_e( 'Remove the filter rules when I save, and send all entries', 'entry-digest-for-gravity-forms' ); ?>
-							</label>
-						</p>
-					</div>
-				<?php endif; ?>
 
 				<p class="description" style="margin:4px 0 12px;"><?php esc_html_e( 'Choose which fields appear in the entry table for each form.', 'entry-digest-for-gravity-forms' ); ?></p>
 

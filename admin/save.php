@@ -4,9 +4,7 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Sanitize + save one digest from $_POST.
  *
- * @return array{id:string,is_new:bool,saved:bool} The digest id, whether it is new, and
- *                                                 whether it was saved. It is not
- *                                                 saved when no form was chosen.
+ * @return array{id:string,is_new:bool} The saved digest id and whether it was newly created.
  */
 function edfgf_handle_save(): array {
 	// Nonce already verified by check_admin_referer() in menu.php before this function is called.
@@ -50,8 +48,7 @@ function edfgf_handle_save(): array {
 	$form_ids = array_values( array_unique( array_map( 'intval', (array) ( $raw['form_ids'] ?? [] ) ) ) );
 	$form_ids = array_values( array_filter( $form_ids, static fn( $f ) => $f > 0 ) );
 	if ( empty( $form_ids ) ) {
-		// Never guess: picking a form for them could email the wrong entries.
-		return [ 'id' => $id, 'is_new' => $is_new, 'saved' => false ];
+		$form_ids = [ 1 ];
 	}
 	$d['form_ids'] = $form_ids;
 
@@ -108,17 +105,6 @@ function edfgf_handle_save(): array {
 	}
 	$d['fields'] = $fields;
 
-	// Keep settings this form doesn't handle, such as those an add-on saved while
-	// it was active. An active add-on sets its own values in the filter below.
-	if ( ! $is_new ) {
-		$d += $digests[ $id ];
-	}
-
-	// Offered in the editor only when nothing is applying the saved rules.
-	if ( ! empty( $raw['remove_rules'] ) ) {
-		$d['filters'] = [];
-	}
-
 	/**
 	 * Filter the sanitized digest array before it is saved, giving add-ons a
 	 * chance to add their own settings (role recipients, conditional filters,
@@ -134,5 +120,5 @@ function edfgf_handle_save(): array {
 	edfgf_save_digests( $digests );
 
 	// Return the saved id so the router can redirect to its editor (post/redirect/get).
-	return [ 'id' => $id, 'is_new' => $is_new, 'saved' => true ];
+	return [ 'id' => $id, 'is_new' => $is_new ];
 }

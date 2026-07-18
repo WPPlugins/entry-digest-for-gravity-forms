@@ -63,11 +63,6 @@ function edfgf_handle_save_request(): void {
 	check_admin_referer( 'edfgf_save_digest' );
 
 	$saved = edfgf_handle_save();
-	if ( ! $saved['saved'] ) {
-		$back = $saved['is_new'] ? [ 'action' => 'new' ] : [ 'action' => 'edit', 'digest' => rawurlencode( $saved['id'] ) ];
-		wp_safe_redirect( add_query_arg( $back + [ 'edfgf_saved' => 'no_form' ], edfgf_page_url() ) );
-		exit;
-	}
 	wp_safe_redirect( add_query_arg(
 		[
 			'action'       => 'edit',
@@ -138,14 +133,10 @@ function edfgf_admin_router(): void {
 	if ( isset( $_GET['edfgf_saved'] ) ) {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display flag set by our own redirect; performs no action.
 		$saved_flag = sanitize_key( wp_unslash( $_GET['edfgf_saved'] ) );
-		if ( 'no_form' === $saved_flag ) {
-			$notice = edfgf_notice( __( 'Your changes were not saved. Choose at least one form, then save again.', 'entry-digest-for-gravity-forms' ), 'error' );
-		} else {
-			$notice = edfgf_notice( 'created' === $saved_flag
-				? __( 'Digest created.', 'entry-digest-for-gravity-forms' )
-				: __( 'Digest saved.', 'entry-digest-for-gravity-forms' )
-			);
-		}
+		$notice     = edfgf_notice( 'created' === $saved_flag
+			? __( 'Digest created.', 'entry-digest-for-gravity-forms' )
+			: __( 'Digest saved.', 'entry-digest-for-gravity-forms' )
+		);
 	}
 
 	if ( isset( $_POST['edfgf_delete_digest'] ) && check_admin_referer( 'edfgf_delete_digest' ) ) {
@@ -160,12 +151,12 @@ function edfgf_admin_router(): void {
 		// stored date is left intact (manual sends never clear the schedule).
 		$d_now = edfgf_get_digest( $id );
 		$mode  = ( $d_now && 'none' === ( $d_now['frequency'] ?? 'weekly' ) ) ? 'once' : 'recurring';
-		$result = edfgf_run_digest( $id, $mode, [ 'context' => 'manual' ] );
+		edfgf_run_digest( $id, $mode, [ 'context' => 'manual' ] );
 		$d      = edfgf_get_digest( $id );
 		$rcpts  = $d ? edfgf_resolve_recipients( $d ) : [];
-		$notice = edfgf_result_notice( $result, sprintf(
+		$notice = edfgf_notice( sprintf(
 			/* translators: %s: comma-separated list of recipient email addresses. */
-			__( '&#10003; Digest sent. Check %s.', 'entry-digest-for-gravity-forms' ),
+			__( '&#10003; Digest triggered. Check %s.', 'entry-digest-for-gravity-forms' ),
 			'<strong>' . esc_html( implode( ', ', $rcpts ) ) . '</strong>'
 		) );
 	} elseif ( isset( $_POST['edfgf_send_test'] ) && check_admin_referer( 'edfgf_send_test' ) ) {
@@ -180,8 +171,8 @@ function edfgf_admin_router(): void {
 			$notice = edfgf_notice( __( 'Enter a valid email address for the test send.', 'entry-digest-for-gravity-forms' ), 'error' );
 		} else {
 			$mode = ( 'none' === ( $d_t['frequency'] ?? 'weekly' ) ) ? 'once' : 'recurring';
-			$result = edfgf_run_digest( $id, $mode, [ 'override_to' => [ $email ], 'context' => 'test' ] );
-			$notice = edfgf_result_notice( $result, sprintf(
+			edfgf_run_digest( $id, $mode, [ 'override_to' => [ $email ], 'context' => 'test' ] );
+			$notice = edfgf_notice( sprintf(
 				/* translators: %s: the email address the test was sent to. */
 				__( '&#10003; Test digest sent to %s. Your real recipient list was not contacted.', 'entry-digest-for-gravity-forms' ),
 				'<strong>' . esc_html( $email ) . '</strong>'
@@ -213,34 +204,6 @@ function edfgf_admin_router(): void {
 	} else {
 		edfgf_render_list( $notice );
 	}
-}
-
-/**
- * Notice for a Send Now or test send, based on what really happened.
- *
- * @param array  $result  Return value of edfgf_run_digest().
- * @param string $success HTML to show when the email was sent.
- */
-function edfgf_result_notice( array $result, string $success ): string {
-	if ( 'sending' === $result['status'] ) {
-		return edfgf_notice( sprintf(
-			/* translators: 1: number of people already emailed; 2: total number of people. */
-			__( 'Sending: %1$d of %2$d people so far. The rest are going out in the background.', 'entry-digest-for-gravity-forms' ),
-			$result['sent'],
-			$result['total']
-		), 'info' );
-	}
-	if ( 'skipped' === $result['status'] && '' === $result['error'] ) {
-		return edfgf_notice( __( 'Nothing was sent: there are no new entries, and this digest is set to stay quiet when that happens.', 'entry-digest-for-gravity-forms' ), 'info' );
-	}
-	if ( 'sent' !== $result['status'] ) {
-		/* translators: %s: what went wrong. */
-		return edfgf_notice( sprintf( __( 'The digest was not sent. %s', 'entry-digest-for-gravity-forms' ), esc_html( $result['error'] ) ), 'error' );
-	}
-	if ( '' !== $result['error'] ) {
-		return edfgf_notice( $success . ' ' . esc_html( $result['error'] ), 'warning' );
-	}
-	return edfgf_notice( $success );
 }
 
 function edfgf_notice( string $html, string $type = 'success' ): string {

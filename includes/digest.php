@@ -117,83 +117,6 @@ function edfgf_resolve_recipients( array $d ): array {
 	return $emails;
 }
 // ════════════════════════════════════════════════════════════════
-//  Filter rules saved by an add-on
-// ════════════════════════════════════════════════════════════════
-/**
- * Whether a digest has filter rules that nothing is applying right now.
- *
- * Rules are created and applied by the Pro add-on, but saved with the digest. If
- * the add-on is turned off the rules are still there, and sending anyway would
- * email people entries the rules were meant to leave out. Such a digest is held
- * until the add-on is back or the rules are removed in the editor.
- *
- * @param array $d The digest configuration.
- */
-function edfgf_has_unapplied_rules( array $d ): bool {
-	$has_rules = false;
-	foreach ( (array) ( $d['form_ids'] ?? [] ) as $fid ) {
-		if ( ! empty( $d['filters'][ (string) $fid ]['rules'] ) ) {
-			$has_rules = true;
-			break;
-		}
-	}
-	if ( ! $has_rules ) {
-		return false;
-	}
-
-	/**
-	 * Filter whether something is applying saved filter rules on this site. Return
-	 * true if your own code applies them through 'edfgf_run_entries'.
-	 *
-	 * @param bool  $applied Default: whether the Pro add-on's filter is in place.
-	 * @param array $d       The digest configuration.
-	 */
-	return ! apply_filters( 'edfgf_rules_applied', false !== has_filter( 'edfgf_run_entries', 'edfgfp_filter_run_entries' ), $d );
-}
-// ════════════════════════════════════════════════════════════════
-//  Gravity Forms date criteria
-// ════════════════════════════════════════════════════════════════
-/**
- * Convert a UTC datetime string to the format Gravity Forms expects in the
- * 'start_date' / 'end_date' search criteria.
- *
- * GFAPI reads those two values in the SITE timezone and converts them to UTC
- * itself before comparing them with the stored (UTC) date_created. Passing a UTC
- * string would shift the window by the site's UTC offset, so entries near its
- * edges would be missed or reported late. The digest keeps its window in UTC
- * everywhere else and converts only at the point of the query.
- *
- * @param string $utc UTC 'Y-m-d H:i:s'.
- * @return string The same moment as 'Y-m-d H:i:s' in the site timezone.
- */
-function edfgf_gf_search_date( string $utc ): string {
-	return get_date_from_gmt( $utc, 'Y-m-d H:i:s' );
-}
-/**
- * Fetch a form's entries for a search, a page at a time.
- *
- * @param int   $form_id     Gravity Forms form ID.
- * @param array $search      GFAPI search criteria.
- * @param int   $max_entries Stop after this many, to protect the site's memory.
- *                           The newest entries are kept.
- * @return array|WP_Error Entries, newest first, or the error Gravity Forms gave.
- */
-function edfgf_fetch_entries( int $form_id, array $search, int $max_entries ) {
-	$entries = [];
-	$offset  = 0;
-	do {
-		$size  = min( 2000, $max_entries - $offset );
-		$batch = GFAPI::get_entries( $form_id, $search, null, [ 'offset' => $offset, 'page_size' => $size ] );
-		if ( is_wp_error( $batch ) ) {
-			return $batch;
-		}
-		$batch   = is_array( $batch ) ? $batch : [];
-		$entries = array_merge( $entries, $batch );
-		$offset += $size;
-	} while ( count( $batch ) === $size && $offset < $max_entries );
-	return $entries;
-}
-// ════════════════════════════════════════════════════════════════
 //  Main run
 // ════════════════════════════════════════════════════════════════
 function edfgf_run_all_active(): void {
@@ -206,9 +129,7 @@ function edfgf_run_all_active(): void {
  * Build and send one digest.
  *
  * @param string $digest_id Digest id.
- * @param string $mode      'recurring' (daily/weekly: a scheduled send starts where
- *                          the last successful one ended; Send Now and test sends
- *                          use a rolling window) or 'once'
+ * @param string $mode      'recurring' (rolling daily/weekly window) or 'once'
  *                          (the digest's configured one-time lookback window).
  * @param array  $args      Optional. {
  *     @type string[] $override_to Recipient address(es) to use instead of the
@@ -217,117 +138,210 @@ function edfgf_run_all_active(): void {
  *     @type string   $context     Log context: 'scheduled' | 'one-time' |
  *                                 'manual' | 'test'. Defaults based on $mode.
  * }
- * @return array{status:string,error:string,sent:int,total:int} Status is the log
- *               status ('sent', 'failed', 'skipped' or 'no_recipients'), or
- *               'sending' if WP-Cron will send the rest of a long list.
  */
-function edfgf_run_digest( string $digest_id, string $mode = 'recurring', array $args = [] ): array {
+function edfgf_run_digest( string $digest_id, string $mode = 'recurring', array $args = [] ): void {
+	if ( ! class_exists( 'GFAPI' ) ) {
+		return;
+	}
+
 	$d = edfgf_get_digest( $digest_id );
 	if ( ! $d ) {
-		return [ 'status' => 'failed', 'error' => __( 'Digest not found.', 'entry-digest-for-gravity-forms' ), 'sent' => 0, 'total' => 0 ];
+		return;
 	}
 
 	// A test send overrides the recipient list and always delivers (so the tester
 	// sees the result even during a quiet period).
 	$is_test = ! empty( $args['override_to'] );
 	$context = (string) ( $args['context'] ?? ( 'once' === $mode ? 'one-time' : 'scheduled' ) );
+	$label   = (string) ( $d['label'] ?? '' );
 
-	// Everything needed to send this digest, or to carry on with it later.
-	$run = [
-		'digest_id'    => $digest_id,
-		'mode'         => $mode,
-		'context'      => $context,
-		'is_test'      => $is_test,
-		'label'        => (string) ( $d['label'] ?? '' ),
-		// Whether this run uses and moves the digest's progress marker.
-		'tracks'       => ( 'recurring' === $mode && 'scheduled' === $context && ! $is_test && edfgf_is_recurring( $d ) ),
-		'end_date'     => '',    // UTC 'Y-m-d H:i:s'.
-		'next_start'   => 0,     // Where the next scheduled run should start.
-		'todo'         => [],    // Email => start of that person's period (Unix time).
-		'failed'       => [],    // Emails that could not be sent.
-		'to'           => '',    // Everyone, for the log.
-		'total'        => 0,     // How many people that is.
-		'sent'         => 0,
-		'count'        => 0,     // Entries, for the log.
-		'error'        => '',
-		'query_failed' => false,
-		'query_error'  => '',
-		'started'      => false,
-		'stalls'       => 0,     // Times it was picked up without sending anything.
+	$form_ids = (array) $d['form_ids'];
+
+	if ( $is_test ) {
+		$recipients = array_values( array_unique( array_filter(
+			array_map( 'trim', (array) $args['override_to'] ),
+			static fn( $e ) => is_email( $e )
+		) ) );
+	} else {
+		$recipients = edfgf_resolve_recipients( $d );
+	}
+	if ( empty( $recipients ) ) {
+		edfgf_log_record( [
+			'digest_id'  => $digest_id,
+			'label'      => $label,
+			'count'      => 0,
+			'recipients' => '',
+			'status'     => 'no_recipients',
+			'context'    => $context,
+		] );
+		return;
+	}
+	$to      = implode( ', ', $recipients );
+	$subject = ! empty( $d['email_subject'] ) ? $d['email_subject'] : __( 'Your Gravity Forms entry digest', 'entry-digest-for-gravity-forms' );
+	if ( $is_test ) {
+		/* translators: %s: the digest's email subject. Prefixed onto a test send. */
+		$subject = sprintf( __( '[Test] %s', 'entry-digest-for-gravity-forms' ), $subject );
+	}
+
+	// Reporting window. Recurring runs use the rolling daily (1 day) / weekly
+	// (7 days) window. A one-time send uses its configured lookback; a lookback
+	// of 0 means "everything up to now" (no lower bound).
+	$end_date = gmdate( 'Y-m-d H:i:s' );
+	if ( 'once' === $mode ) {
+		$lookback   = max( 0, (int) ( $d['onetime_lookback_days'] ?? 0 ) );
+		$start_date = ( $lookback > 0 )
+			? gmdate( 'Y-m-d H:i:s', strtotime( '-' . $lookback . ' days' ) )
+			: '2000-01-01 00:00:00';
+	} else {
+		$days_back  = ( 'daily' === $d['frequency'] ) ? 1 : 7;
+		$start_date = gmdate( 'Y-m-d H:i:s', strtotime( '-' . $days_back . ' days' ) );
+	}
+
+	$search_criteria = [
+		'status'     => 'active',
+		'start_date' => $start_date,
+		'end_date'   => $end_date,
 	];
+	$paging = [ 'offset' => 0, 'page_size' => 2000 ];
 
-	$problem = edfgf_blocking_problem( $d );
-	if ( '' !== $problem ) {
-		return edfgf_finish_run( $run, 'failed', $problem );
+	// Build per-form sections.
+	$sections    = [];
+	$total_count = 0;
+	foreach ( $form_ids as $fid ) {
+		$fid  = (int) $fid;
+		$form = GFAPI::get_form( $fid );
+		if ( ! $form ) {
+			continue;
+		}
+
+		$entries = GFAPI::get_entries( $fid, $search_criteria, null, $paging );
+		if ( is_wp_error( $entries ) ) {
+			continue;
+		}
+		$entries = is_array( $entries ) ? $entries : [];
+
+		/**
+		 * Filter the entries collected for one form before they are rendered.
+		 *
+		 * Add-ons use this to apply conditional filtering rules. Core returns the
+		 * entries unchanged.
+		 *
+		 * @param array  $entries The entries fetched for this form.
+		 * @param array  $d       The digest configuration.
+		 * @param int    $fid     The Gravity Forms form ID.
+		 */
+		$entries = (array) apply_filters( 'edfgf_run_entries', $entries, $d, $fid );
+
+		$field_map = edfgf_filter_field_map(
+			edfgf_build_field_map( $form ),
+			(array) ( $d['fields'][ (string) $fid ] ?? [] )
+		);
+
+		$sections[] = [
+			'form'      => $form,
+			'entries'   => $entries,
+			'field_map' => $field_map,
+			'count'     => count( $entries ),
+		];
+		$total_count += count( $entries );
 	}
 
-	// Clicking Send Now again shouldn't send second copies. If the last one is still
-	// going, say so; if it was left unfinished today, carry on with it.
-	$unfinished = edfgf_get_runs()[ edfgf_run_key( $run ) ] ?? null;
-	if ( 'manual' === $context && $unfinished && time() - strtotime( $unfinished['end_date'] . ' UTC' ) < DAY_IN_SECONDS ) {
-		return edfgf_run_is_busy( $unfinished )
-			? [ 'status' => 'sending', 'error' => '', 'sent' => $unfinished['sent'], 'total' => $unfinished['total'] ]
-			: edfgf_deliver( $unfinished, $d );
+	if ( empty( $sections ) ) {
+		edfgf_log_record( [
+			'digest_id'  => $digest_id,
+			'label'      => $label,
+			'count'      => 0,
+			'recipients' => $to,
+			'status'     => 'failed',
+			'context'    => $context,
+		] );
+		return;
 	}
 
-	$recipients = [];
-	foreach ( $is_test ? (array) $args['override_to'] : edfgf_resolve_recipients( $d ) as $email ) {
-		$email = trim( (string) $email );
-		// The same address in different capitals is one person.
-		if ( is_email( $email ) && ! isset( $recipients[ strtolower( $email ) ] ) ) {
-			$recipients[ strtolower( $email ) ] = $email;
+	// Graceful when quiet: by default a 0-entry period still sends a tidy
+	// "no new entries" note (never radio silence). Sites that prefer silence
+	// can opt out per digest by setting quiet_behavior to 'skip'. A test send
+	// always delivers so the tester can see exactly what recipients would get.
+	if ( 0 === $total_count && 'skip' === ( $d['quiet_behavior'] ?? 'send' ) && ! $is_test ) {
+		edfgf_log_record( [
+			'digest_id'  => $digest_id,
+			'label'      => $label,
+			'count'      => 0,
+			'recipients' => $to,
+			'status'     => 'skipped',
+			'context'    => $context,
+		] );
+		return;
+	}
+
+	// Compose HTML.
+	$html = edfgf_build_digest_html( $sections, $d, $total_count, $start_date, $end_date, $mode );
+
+	/**
+	 * Filter the list of file paths to attach to the digest email.
+	 *
+	 * Add-ons use this to attach CSV/XLSX exports of the period's entries and are
+	 * responsible for generating the files. Core attaches nothing. Returned paths
+	 * are deleted after the message is sent, so add-ons should return temporary
+	 * files.
+	 *
+	 * @param string[] $attachments Absolute file paths to attach.
+	 * @param array    $sections    Per-form section data for this run.
+	 * @param array    $d           The digest configuration.
+	 * @param int      $total_count Total entries across all sections.
+	 */
+	$attachments = ( $total_count > 0 )
+		? (array) apply_filters( 'edfgf_attachments', [], $sections, $d, $total_count )
+		: [];
+	$tmp_files   = $attachments;
+
+	// Plain-text fallback: build a text version and attach it as the PHPMailer
+	// AltBody so the message goes out as multipart/alternative (HTML + text).
+	// This improves deliverability and accessibility. The hook is added only for
+	// this send and removed immediately after, so it never affects other mail.
+	$text_body = edfgf_build_digest_text( $sections, $d, $total_count, $start_date, $end_date, $mode );
+	$set_alt   = static function ( $phpmailer ) use ( $text_body ) {
+		if ( '' !== $text_body ) {
+			$phpmailer->AltBody = $text_body;
+		}
+	};
+	add_action( 'phpmailer_init', $set_alt );
+
+	$sent = wp_mail(
+		$to,
+		$subject,
+		$html,
+		array_filter( [
+			'Content-Type: text/html; charset=UTF-8',
+			// Reply-To: only added when a valid address is configured for this digest.
+			( is_email( $d['reply_to'] ?? '' ) ? 'Reply-To: ' . sanitize_email( $d['reply_to'] ) : '' ),
+		] ),
+		$attachments
+	);
+
+	remove_action( 'phpmailer_init', $set_alt );
+
+	foreach ( $tmp_files as $f ) {
+		if ( $f && file_exists( $f ) ) {
+			wp_delete_file( $f );
 		}
 	}
-	$recipients = array_values( $recipients );
-	if ( empty( $recipients ) ) {
-		return edfgf_finish_run( $run, 'no_recipients', 'no_recipients' );
-	}
-	$run['to']    = implode( ', ', $recipients );
-	$run['total'] = count( $recipients );
 
-	// Reporting window. A scheduled run starts where the last successful one
-	// ended and stops at the last full second, so consecutive periods neither
-	// overlap nor leave a gap. Send Now and test sends use the rolling daily
-	// (1 day) / weekly (7 days) window. A one-time send uses its configured
-	// lookback; a lookback of 0 means "everything up to now" (no lower bound).
-	$now             = time();
-	$run['end_date'] = gmdate( 'Y-m-d H:i:s', $run['tracks'] ? $now - 1 : $now );
-	if ( 'once' === $mode ) {
-		$lookback = max( 0, (int) ( $d['onetime_lookback_days'] ?? 0 ) );
-		$start    = ( $lookback > 0 ) ? $now - $lookback * DAY_IN_SECONDS : strtotime( '2000-01-01 00:00:00 UTC' );
-	} elseif ( $run['tracks'] ) {
-		$start = edfgf_scheduled_start( $digest_id, $d, $now );
-	} else {
-		$start = $now - edfgf_period_length( $d );
-	}
-
-	// Gravity Forms converts the end date back from site time, which can land an
-	// hour early when the clocks go back, so go by what it will really search.
-	$run['next_start'] = min( $now, strtotime( get_gmt_from_date( edfgf_gf_search_date( $run['end_date'] ) ) . ' UTC' ) + 1 );
-
-	$run['todo'] = $run['tracks']
-		? edfgf_recipient_starts( $digest_id, $recipients, $start )
-		: array_fill_keys( $recipients, $start );
-
-	return edfgf_deliver( $run, $d );
-}
-
-/**
- * A reason this digest must not be sent at all right now, or ''.
- */
-function edfgf_blocking_problem( array $d ): string {
-	if ( ! class_exists( 'GFAPI' ) ) {
-		return 'no_gf';
-	}
-	// Never send a digest whose filter rules aren't being applied.
-	return edfgf_has_unapplied_rules( $d ) ? 'rules_inactive' : '';
+	edfgf_log_record( [
+		'digest_id'  => $digest_id,
+		'label'      => $label,
+		'count'      => $total_count,
+		'recipients' => $to,
+		'status'     => $sent ? 'sent' : 'failed',
+		'context'    => $context,
+	] );
 }
 // ════════════════════════════════════════════════════════════════
 //  Live entry-count preview (admin editor)
 // ════════════════════════════════════════════════════════════════
 /**
  * Count active entries that would currently be included, per form, using the
- * same rolling window as Send Now (daily = 24h, weekly = 7 days).
+ * same rolling window as a real run (daily = 24h, weekly = 7 days).
  *
  * Add-ons that filter entries can adjust these counts via the
  * 'edfgf_count_entries_for' filter on the returned array.
@@ -358,11 +372,7 @@ function edfgf_count_entries_for( array $form_ids, string $frequency, ?int $days
 			? __( 'past 24 hours', 'entry-digest-for-gravity-forms' )
 			: __( 'past 7 days', 'entry-digest-for-gravity-forms' );
 	}
-	$search = [
-		'status'     => 'active',
-		'start_date' => edfgf_gf_search_date( $start_date ),
-		'end_date'   => edfgf_gf_search_date( $end_date ),
-	];
+	$search = [ 'status' => 'active', 'start_date' => $start_date, 'end_date' => $end_date ];
 
 	$per_form = [];
 	$total    = 0;

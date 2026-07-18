@@ -54,9 +54,7 @@ function edfgf_build_digest_html( array $sections, array $d, int $total_count, s
 		: ( $sections[0]['form']['title'] ?? __( 'Entry digest', 'entry-digest-for-gravity-forms' ) );
 
 	// Subtitle under the big count number.
-	if ( $is_once || edfgf_is_catch_up( $d, $start_date, $end_date ) ) {
-		// Also used when the period covers earlier sends that didn't go out, where
-		// "today" or "this week" would be wrong.
+	if ( $is_once ) {
 		$count_label = _n( 'new entry', 'new entries', $total_count, 'entry-digest-for-gravity-forms' );
 	} elseif ( 'daily' === $cadence ) {
 		$count_label = _n( 'new entry today', 'new entries today', $total_count, 'entry-digest-for-gravity-forms' );
@@ -228,9 +226,7 @@ function edfgf_build_digest_html( array $sections, array $d, int $total_count, s
 				}
 				?>
 				<?php
-				if ( $is_once ) {
-					esc_html_e( 'This is a one-time digest.', 'entry-digest-for-gravity-forms' );
-				} elseif ( 'daily' === $cadence ) {
+				if ( 'daily' === $cadence ) {
 					/* translators: %s: time of day, e.g. 08:00. */
 					printf( esc_html__( 'Delivered daily at %s.', 'entry-digest-for-gravity-forms' ), esc_html( $d['send_time'] ) );
 				} else {
@@ -254,28 +250,6 @@ function edfgf_build_digest_html( array $sections, array $d, int $total_count, s
 	 * @param array  $d     The digest configuration.
 	 */
 	return (string) apply_filters( 'edfgf_digest_html', $html, $d );
-}
-
-/**
- * Render uploaded files by name, linked to their download when possible.
- *
- * @param array $files From edfgf_value_files().
- * @param bool  $link  False to show names only.
- */
-function edfgf_render_files( array $files, string $accent, bool $link ): string {
-	$out = [];
-	foreach ( array_slice( $files, 0, 10 ) as $file ) {
-		$name  = mb_strlen( $file['name'] ) > 60 ? mb_substr( $file['name'], 0, 59 ) . '…' : $file['name'];
-		$out[] = ( $link && preg_match( '#^https?://#i', $file['url'] ) )
-			? '<a href="' . esc_url( $file['url'] ) . '" style="color:' . esc_attr( $accent ) . ';text-decoration:underline;">' . esc_html( $name ) . '</a>'
-			: esc_html( $name );
-	}
-	$more = count( $files ) - 10;
-	if ( $more > 0 ) {
-		/* translators: %d: number of files not listed. */
-		$out[] = esc_html( sprintf( _n( 'and %d more file', 'and %d more files', $more, 'entry-digest-for-gravity-forms' ), $more ) );
-	}
-	return implode( '<br>', $out );
 }
 
 /**
@@ -335,17 +309,14 @@ function edfgf_render_section_table( array $sec, array $d, bool $multi_form, str
 			</p>
 		<?php else : ?>
 			<div style="overflow-x:auto;">
-				<table width="100%" cellpadding="0" cellspacing="0" aria-label="<?php
-					/* translators: %s: form title. Read out by screen readers. */
-					echo esc_attr( sprintf( __( 'Entries for %s', 'entry-digest-for-gravity-forms' ), $sec['form']['title'] ?? '' ) );
-				?>" style="border-collapse:collapse;font-size:13px;">
+				<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
 					<thead>
 						<tr>
 							<?php if ( $show_date_column ) : ?>
-								<th scope="col" style="text-align:left;padding:8px 10px;background:#f9fafb;border:1px solid <?php echo esc_attr( $border ); ?>;color:<?php echo esc_attr( $muted ); ?>;font-weight:600;white-space:nowrap;"><?php esc_html_e( 'Submitted', 'entry-digest-for-gravity-forms' ); ?></th>
+								<th style="text-align:left;padding:8px 10px;background:#f9fafb;border:1px solid <?php echo esc_attr( $border ); ?>;color:<?php echo esc_attr( $muted ); ?>;font-weight:600;white-space:nowrap;"><?php esc_html_e( 'Submitted', 'entry-digest-for-gravity-forms' ); ?></th>
 							<?php endif; ?>
 							<?php foreach ( $field_map as $label ) : ?>
-								<th scope="col" style="text-align:left;padding:8px 10px;background:#f9fafb;border:1px solid <?php echo esc_attr( $border ); ?>;color:<?php echo esc_attr( $muted ); ?>;font-weight:600;">
+								<th style="text-align:left;padding:8px 10px;background:#f9fafb;border:1px solid <?php echo esc_attr( $border ); ?>;color:<?php echo esc_attr( $muted ); ?>;font-weight:600;">
 									<?php echo esc_html( $label ); ?>
 								</th>
 							<?php endforeach; ?>
@@ -353,11 +324,7 @@ function edfgf_render_section_table( array $sec, array $d, bool $multi_form, str
 					</thead>
 					<tbody>
 						<?php
-						$shown  = 0;
-						$fields = [];
-						foreach ( array_keys( $field_map ) as $key ) {
-							$fields[ $key ] = edfgf_find_field( $sec['form'], (string) $key );
-						}
+						$shown = 0;
 						foreach ( $entries as $entry ) :
 							if ( $shown >= $row_cap ) {
 								break;
@@ -382,24 +349,15 @@ function edfgf_render_section_table( array $sec, array $d, bool $multi_form, str
 								<?php
 								$first_field = true;
 								foreach ( array_keys( $field_map ) as $fid ) :
-									// When the date column is hidden the first cell links to the
-									// entry (below), so files in it can't be links themselves.
-									$is_row_link = $entry_url && ! $show_date_column && $first_field;
-									$files       = edfgf_value_files( $fields[ $fid ], $entry, (string) $fid );
-									if ( $files ) {
-										$val  = implode( "\n", array_column( $files, 'name' ) );
-										$cell = edfgf_render_files( $files, $accent, ! $is_row_link );
-									} else {
-										$val = edfgf_format_value( $fields[ $fid ], $entry, (string) $fid, 'html' );
-										if ( mb_strlen( $val ) > EDFGF_MAX_CELL_CHARS ) {
-											$val = mb_substr( $val, 0, EDFGF_MAX_CELL_CHARS ) . '…';
-										}
-										$cell = nl2br( esc_html( $val ) );
+									$val = (string) ( $entry[ $fid ] ?? '' );
+									if ( mb_strlen( $val ) > EDFGF_MAX_CELL_CHARS ) {
+										$val = mb_substr( $val, 0, EDFGF_MAX_CELL_CHARS ) . '…';
 									}
+									$cell = nl2br( esc_html( $val ) );
 									// When the date column is hidden the per-row admin link has no
 									// home, so attach it to the first field column instead — that
 									// keeps every row clickable when entry links are enabled.
-									if ( $is_row_link ) {
+									if ( $entry_url && ! $show_date_column && $first_field ) {
 										$link_text = ( '' !== $val ) ? $cell : esc_html__( 'View entry', 'entry-digest-for-gravity-forms' );
 										$cell      = '<a href="' . esc_url( $entry_url ) . '" style="color:' . esc_attr( $accent ) . ';text-decoration:underline;">' . $link_text . '</a>';
 									}
@@ -474,9 +432,7 @@ function edfgf_build_digest_text( array $sections, array $d, int $total_count, s
 		? ( ! empty( $d['label'] ) ? $d['label'] : __( 'Entry digest', 'entry-digest-for-gravity-forms' ) )
 		: ( $sections[0]['form']['title'] ?? __( 'Entry digest', 'entry-digest-for-gravity-forms' ) );
 
-	if ( $is_once || edfgf_is_catch_up( $d, $start_date, $end_date ) ) {
-		// Also used when the period covers earlier sends that didn't go out, where
-		// "today" or "this week" would be wrong.
+	if ( $is_once ) {
 		$count_label = _n( 'new entry', 'new entries', $total_count, 'entry-digest-for-gravity-forms' );
 	} elseif ( 'daily' === $cadence ) {
 		$count_label = _n( 'new entry today', 'new entries today', $total_count, 'entry-digest-for-gravity-forms' );
@@ -529,11 +485,6 @@ function edfgf_build_digest_text( array $sections, array $d, int $total_count, s
 				continue;
 			}
 
-			$fields = [];
-			foreach ( array_keys( $field_map ) as $key ) {
-				$fields[ $key ] = edfgf_find_field( $sec['form'], (string) $key );
-			}
-
 			$shown = 0;
 			foreach ( $entries as $entry ) {
 				if ( $shown >= $row_cap_txt ) {
@@ -547,10 +498,9 @@ function edfgf_build_digest_text( array $sections, array $d, int $total_count, s
 				}
 
 				foreach ( $field_map as $fid => $label ) {
-					$val = wp_strip_all_tags( edfgf_format_value( $fields[ $fid ], $entry, (string) $fid, 'text' ) );
+					$val = wp_strip_all_tags( (string) ( $entry[ $fid ] ?? '' ) );
 					$val = trim( (string) preg_replace( '/\s+/', ' ', $val ) );
-					// Cutting a file's address short would break it.
-					if ( mb_strlen( $val ) > EDFGF_MAX_CELL_CHARS && ! edfgf_value_files( $fields[ $fid ], $entry, (string) $fid ) ) {
+					if ( mb_strlen( $val ) > EDFGF_MAX_CELL_CHARS ) {
 						$val = mb_substr( $val, 0, EDFGF_MAX_CELL_CHARS ) . '…';
 					}
 					$lines[] = '    ' . $label . ': ' . $val;

@@ -13,12 +13,6 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 const EDFGF_OPTION_KEY     = 'edfgf_settings';
 const EDFGF_LOG_OPTION_KEY = 'edfgf_send_log';
-const EDFGF_PROGRESS_OPTION_KEY = 'edfgf_progress';
-const EDFGF_FAILURES_OPTION_KEY = 'edfgf_failures';
-const EDFGF_RECEIVED_OPTION_KEY = 'edfgf_received';
-const EDFGF_RUNS_OPTION_KEY     = 'edfgf_runs';
-const EDFGF_CONTINUE_HOOK       = 'edfgf_continue_send';
-const EDFGF_SCHEDULE_VERSION_KEY = 'edfgf_schedule_version';
 const EDFGF_CRON_HOOK      = 'edfgf_run_export';
 
 /**
@@ -28,18 +22,11 @@ const EDFGF_CRON_HOOK      = 'edfgf_run_export';
 function edfgf_uninstall_cleanup() {
 	delete_option( EDFGF_OPTION_KEY );
 	delete_option( EDFGF_LOG_OPTION_KEY );
-	delete_option( EDFGF_PROGRESS_OPTION_KEY );
-	delete_option( EDFGF_FAILURES_OPTION_KEY );
-	delete_option( EDFGF_RECEIVED_OPTION_KEY );
-	delete_option( EDFGF_RUNS_OPTION_KEY );
-	delete_option( EDFGF_SCHEDULE_VERSION_KEY );
-	wp_unschedule_hook( EDFGF_CONTINUE_HOOK );
 
-	// Remove the per-user meta the plugin stores (Pro-panel, overdue-notice
-	// and failure-notice dismissals) for every user on this site, so nothing is left behind.
+	// Remove the per-user meta the plugin stores (Pro-panel and overdue-notice
+	// dismissals) for every user on this site, so nothing is left behind.
 	delete_metadata( 'user', 0, 'edfgf_pro_panel_dismissed', '', true );
 	delete_metadata( 'user', 0, 'edfgf_cron_notice_dismissed', '', true );
-	delete_metadata( 'user', 0, 'edfgf_failure_notice_dismissed', '', true );
 
 	// Clear every scheduled instance of our cron hook, regardless of args.
 	$crons = function_exists( '_get_cron_array' ) ? _get_cron_array() : array();
