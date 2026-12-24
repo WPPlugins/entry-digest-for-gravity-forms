@@ -102,8 +102,11 @@ function edfgf_render_list( string $notice ): void {
 								<?php if ( $is_paused ) : ?>
 									<span style="display:inline-block;margin-left:6px;padding:1px 7px;border-radius:9px;background:#dba617;color:#fff;font-size:11px;font-weight:600;vertical-align:middle;"><?php esc_html_e( 'Paused', 'entry-digest-for-gravity-forms' ); ?></span>
 								<?php endif; ?>
+								<?php if ( edfgf_has_unapplied_rules( $d ) ) : ?>
+									<br><span style="font-size:12px;color:#d63638;"><?php esc_html_e( 'On hold: its filter rules are not being applied. Edit the digest to fix this.', 'entry-digest-for-gravity-forms' ); ?></span>
+								<?php endif; ?>
 							</td>
-							<td><?php echo esc_html( implode( ', ', $form_names ) ); ?></td>
+							<td><?php echo esc_html( $form_names ? implode( ', ', $form_names ) : __( '- none -', 'entry-digest-for-gravity-forms' ) ); ?></td>
 							<td><?php echo esc_html( $rcpts ? implode( ', ', $rcpts ) : __( '- none -', 'entry-digest-for-gravity-forms' ) ); ?></td>
 							<td><?php echo wp_kses_post( $sched ); ?></td>
 							<td><?php echo esc_html( $next_fmt ); ?></td>
@@ -114,7 +117,15 @@ function edfgf_render_list( string $notice ): void {
 									<input type="hidden" name="digest_id" value="<?php echo esc_attr( $id ); ?>">
 									<button type="submit" name="edfgf_duplicate_digest" class="button button-small"><?php esc_html_e( 'Duplicate', 'entry-digest-for-gravity-forms' ); ?></button>
 								</form>
-								<form method="post" style="display:inline;">
+								<?php
+								$send_confirm = sprintf(
+									/* translators: 1: digest name; 2: number of people. */
+									_n( 'Send "%1$s" to %2$d person now?', 'Send "%1$s" to %2$d people now?', count( $rcpts ), 'entry-digest-for-gravity-forms' ),
+									$d['label'] ?: __( 'Untitled digest', 'entry-digest-for-gravity-forms' ),
+									count( $rcpts )
+								);
+								?>
+								<form method="post" style="display:inline;" class="edfgf-confirm" data-confirm="<?php echo esc_attr( $send_confirm ); ?>">
 									<?php wp_nonce_field( 'edfgf_send_now' ); ?>
 									<input type="hidden" name="digest_id" value="<?php echo esc_attr( $id ); ?>">
 									<button type="submit" name="edfgf_send_now" class="button button-small"><?php esc_html_e( 'Send Now', 'entry-digest-for-gravity-forms' ); ?></button>
@@ -144,7 +155,7 @@ function edfgf_render_list( string $notice ): void {
 				'<strong>' . esc_html( wp_timezone_string() ) . '</strong>'
 			);
 			?>
-			<?php esc_html_e( 'Weekly digests cover the past 7 days; daily digests cover the past 24 hours.', 'entry-digest-for-gravity-forms' ); ?>
+			<?php esc_html_e( 'Each scheduled digest starts where the last successful one ended.', 'entry-digest-for-gravity-forms' ); ?>
 		</p>
 
 		<?php
@@ -161,7 +172,7 @@ function edfgf_render_list( string $notice ): void {
 						<th style="width:80px;"><?php esc_html_e( 'Entries', 'entry-digest-for-gravity-forms' ); ?></th>
 						<th><?php esc_html_e( 'Recipients', 'entry-digest-for-gravity-forms' ); ?></th>
 						<th style="width:90px;"><?php esc_html_e( 'Type', 'entry-digest-for-gravity-forms' ); ?></th>
-						<th style="width:140px;"><?php esc_html_e( 'Status', 'entry-digest-for-gravity-forms' ); ?></th>
+						<th style="width:220px;"><?php esc_html_e( 'Status', 'entry-digest-for-gravity-forms' ); ?></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -178,7 +189,11 @@ function edfgf_render_list( string $notice ): void {
 							<td><?php echo esc_html( number_format_i18n( (int) $row['count'] ) ); ?></td>
 							<td><?php echo esc_html( $row['recipients'] ?: '-' ); ?></td>
 							<td><?php echo esc_html( edfgf_log_context_label( (string) $row['context'] ) ); ?></td>
-							<td><strong style="color:<?php echo esc_attr( $st_color ); ?>;"><?php echo esc_html( $st_label ); ?></strong></td>
+							<td><strong style="color:<?php echo esc_attr( $st_color ); ?>;"><?php echo esc_html( $st_label ); ?></strong>
+								<?php if ( ! empty( $row['error'] ) ) : ?>
+									<br><span style="font-size:12px;color:#50575e;"><?php echo esc_html( $row['error'] ); ?></span>
+								<?php endif; ?>
+							</td>
 						</tr>
 					<?php endforeach; ?>
 				</tbody>
@@ -190,7 +205,7 @@ function edfgf_render_list( string $notice ): void {
 				</form>
 			</div>
 			<p class="description" style="font-size:12px;color:#666;">
-				<?php esc_html_e( '“Sent” means the email was handed to your site’s mailer, not a guarantee it reached the inbox. Showing the most recent sends.', 'entry-digest-for-gravity-forms' ); ?>
+				<?php esc_html_e( '“Sent” means the email was handed to your site’s mailer, not a guarantee it reached the inbox. If a scheduled digest fails, the next one includes its entries. Showing the most recent sends.', 'entry-digest-for-gravity-forms' ); ?>
 			</p>
 		<?php endif; ?>
 
